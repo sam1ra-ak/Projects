@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="page-title">My exams</h1>
+<div class="exam-grid">
+  {% for exam, attempt in exams %}
+  <article class="panel exam-card">
+    <div class="exam-code">{{ exam.course_code }}</div>
+    <h2>{{ exam.title }}</h2>
+    <p class="muted">{{ exam.duration_minutes }} minutes · {{ exam.questions.count }} questions</p>
+    {% if attempt and attempt.submitted_at %}
+      <span class="pill pill-ok">Submitted · {{ attempt.score }}/{{ exam.questions.count }}</span>
+    {% elif attempt %}
+      <a class="btn btn-primary" href="{% url 'exams:take' exam.id %}">Resume</a>
+    {% else %}
+      <a class="btn btn-primary" href="{% url 'exams:take' exam.id %}">Start exam</a>
+    {% endif %}
+  </article>
+  {% empty %}
+  <p class="muted">No exams are open right now.</p>
+  {% endfor %}
+</div>
+{% endblock %}

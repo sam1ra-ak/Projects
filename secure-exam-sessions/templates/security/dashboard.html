@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Security dashboard · Secure Exam Sessions{% endblock %}
+{% block content %}
+<div class="dash-head">
+  <div>
+    <h1 class="page-title">Security dashboard</h1>
+    <p class="muted">Live view of exam sessions and integrity alerts.</p>
+  </div>
+  <div class="policy">
+    <span class="pill">Policy: <strong>{{ policy }}</strong></span>
+    <span class="pill">Idle timeout: <strong>{{ idle_minutes }} min</strong></span>
+    <span class="pill">IP binding: <strong>{{ bind_ip|yesno:"on,off" }}</strong></span>
+  </div>
+</div>
+
+<section class="stats">
+  <div class="stat"><div class="stat-label">Active sessions</div><div class="stat-value">{{ stats.active_sessions }}</div><div class="stat-note">signed in now</div></div>
+  <div class="stat"><div class="stat-label">Exams in progress</div><div class="stat-value">{{ stats.exams_in_progress }}</div><div class="stat-note">not yet submitted</div></div>
+  <div class="stat stat-warn"><div class="stat-label">Concurrent logins blocked</div><div class="stat-value">{{ stats.blocked_24h }}</div><div class="stat-note">last 24 h</div></div>
+  <div class="stat stat-bad"><div class="stat-label">Possible hijacks</div><div class="stat-value">{{ stats.hijack_24h }}</div><div class="stat-note">fingerprint mismatch, 24 h</div></div>
+  <div class="stat"><div class="stat-label">Tab switches</div><div class="stat-value">{{ stats.focus_24h }}</div><div class="stat-note">last 24 h</div></div>
+  <div class="stat"><div class="stat-label">Failed logins</div><div class="stat-value">{{ stats.failed_24h }}</div><div class="stat-note">last 24 h</div></div>
+</section>
+
+<section class="grid-2">
+  <div class="panel">
+    <h2>Security events per day <span class="muted small">· last 14 days</span></h2>
+    <div class="chart-box"><canvas id="trendChart" aria-label="Alerts per day"></canvas></div>
+  </div>
+  <div class="panel">
+    <h2>Events by type <span class="muted small">· last 14 days</span></h2>
+    <div class="chart-box"><canvas id="kindChart" aria-label="Events by type"></canvas></div>
+  </div>
+</section>
+
+<section class="grid-2 grid-wide-left">
+  <div class="panel">
+    <h2>Active sessions</h2>
+    <table class="table">
+      <thead><tr><th>Student</th><th>IP address</th><th>Signed in</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>
+      {% for s in sessions %}
+        <tr>
+          <td><strong>{{ s.user.username }}</strong>{% if s.user.is_staff %} <span class="pill pill-small">staff</span>{% endif %}</td>
+          <td class="mono">{{ s.ip_address|default:"—" }}</td>
+          <td>{{ s.created_at|time:"H:i" }}</td>
+          <td>{{ s.last_seen_label }}</td>
+          <td class="right">
+            {% if s.user != request.user %}
+            <form method="post" action="{% url 'security:terminate' s.pk %}" onsubmit="return confirm('End {{ s.user.username }}\'s session?');">
+              {% csrf_token %}<button class="btn btn-danger btn-small" type="submit">End session</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">No one is signed in.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Watchlist <span class="muted small">· most alerts, 7 days</span></h2>
+    <ol class="watchlist">
+      {% for w in watchlist %}
+        <li><span>{{ w.username }}</span><span class="pill pill-warn">{{ w.alerts }} alert{{ w.alerts|pluralize }}</span></li>
+      {% empty %}
+        <li class="muted">No alerts this week.</li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Recent security events</h2>
+    <form method="get" class="filter">
+      <select name="kind" onchange="this.form.submit()" aria-label="Filter by event type">
+        <option value="">All event types</option>
+        {% for value, label in kinds %}<option value="{{ value }}" {% if value == kind_filter %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+  <table class="table">
+    <thead><tr><th>Time</th><th>Event</th><th>User</th><th>IP address</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for e in recent_events %}
+      <tr>
+        <td class="nowrap">{{ e.created_at|date:"d M H:i" }}</td>
+        <td><span class="tag tag-{{ e.kind|lower }}">{{ e.get_kind_display }}</span></td>
+        <td>{{ e.username|default:"—" }}</td>
+        <td class="mono">{{ e.ip_address|default:"—" }}</td>
+        <td class="muted">{{ e.detail }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="muted">No events recorded.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'vendor/chart.umd.min.js' %}"></script>
+<script src="{% static 'js/dashboard.js' %}" data-url="{% url 'security:dashboard_data' %}" id="dash-script"></script>
+{% endblock %}

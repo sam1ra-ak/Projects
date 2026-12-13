@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="exam-head">
+  <div>
+    <div class="exam-code">{{ exam.course_code }}</div>
+    <h1 class="page-title">{{ exam.title }}</h1>
+  </div>
+  <div class="timer" id="timer" data-seconds="{{ seconds_left }}">--:--</div>
+</div>
+<p class="muted">Leaving this tab is recorded and shown to the invigilator.</p>
+
+<form method="post" id="exam-form" class="panel">
+  {% csrf_token %}
+  {% for q in questions %}
+  <fieldset class="question">
+    <legend>{{ forloop.counter }}. {{ q.text }}</legend>
+    {% for key, label in q.options %}
+    <label class="option"><input type="radio" name="q{{ q.pk }}" value="{{ key }}"> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  <button class="btn btn-primary" type="submit">Submit exam</button>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // Countdown; auto-submits at zero. The server also enforces the deadline.
+  const el = document.getElementById("timer");
+  let s = parseInt(el.dataset.seconds, 10);
+  function tick() {
+    const m = Math.floor(s / 60), r = s % 60;
+    el.textContent = String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+    if (s <= 60) el.classList.add("timer-low");
+    if (s <= 0) { document.getElementById("exam-form").submit(); return; }
+    s -= 1;
+  }
+  tick(); setInterval(tick, 1000);
+
+  // Report when the student switches tab or window.
+  const csrf = document.querySelector("[name=csrfmiddlewaretoken]").value;
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      fetch("{% url 'exams:focus_lost' attempt.pk %}", {
+        method: "POST", headers: {"X-CSRFToken": csrf}, credentials: "same-origin", keepalive: true
+      });
+    }
+  });
+})();
+</script>
+{% endblock %}

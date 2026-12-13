@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secure Exam Sessions Lab</title>
+<meta name="claude:search" content="An interactive lab that simulates the Secure Exam Sessions Django app in the browser. Four simulated devices (a student's laptop, a second device, an attacker and an invigilator) sign in, take an exam and steal cookies while a server panel shows the session table, the audit log and which line of code made each decision. Guided scenarios cover concurrent-login blocking, session hijacking, session fixation, idle timeouts, staff termination and IP binding.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a precise lab bench — calm, exact, every decision visible.
+   IDEA: an engineering datasheet for a running system; each device is a test rig wired to one server.
+   PICTURE: four live device screens above the server's own tables and trace.
+   COLOUR and TYPE: cobalt strip, white bench, pale cobalt zones; Space Grotesk titles, Inter text, mono for ids.
+   LAYOUT: scenario rail left, device grid right, server panels full width below. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--zone:light-dark(#eef2ff,#111832);--ink:light-dark(#0b0d12,#e7ebf7);--mute:light-dark(#4a5468,#9ba6c4);--line:light-dark(#d5dbee,#243058);--cob:#1240e0;--cob2:light-dark(#1240e0,#7d9bff);--ok:light-dark(#17804f,#52c98f);--bad:light-dark(#c4223a,#ff7083);--warn:light-dark(#9c5c00,#f1aa45);--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;margin:0;line-height:1.1}
+h2{font-size:17px}h3{font-size:15px}
+button,select,input{font:inherit;font-size:14px;color:inherit}
+button{min-height:36px;padding:6px 12px;border-radius:7px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+button:hover{border-color:var(--cob2)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--cob2);outline-offset:1px}
+button.pri{background:var(--cob);border-color:var(--cob);color:#fff}button.danger{color:var(--bad);border-color:currentColor;background:transparent}
+.mono{font-family:var(--mono);font-size:12.5px}.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.strip{background:var(--cob);color:#fff;padding:14px max(3vw,16px);display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between}
+.strip h1{font-size:clamp(20px,2.6vw,28px)}.strip p{margin:2px 0 0;opacity:.85;font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.ctl label{display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600}
+.ctl select,.ctl button{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:7px;min-height:36px;padding:4px 10px}
+.ctl select option{color:#000}
+.clock{font:600 18px var(--mono);padding:4px 10px;border:1px solid rgba(255,255,255,.35);border-radius:7px}
+</style>
+<header class="strip">
+  <div>
+    <h1>Secure Exam Sessions: try each protection</h1>
+    <p>The same rules as the Django app, simulated in your browser. Nothing is sent anywhere.</p>
+  </div>
+  <div class="ctl">
+    <label>Concurrent-login policy
+      <select id="policy"><option value="block_new">block_new: refuse the new login</option><option value="terminate_old">terminate_old: end the older session</option></select>
+    </label>
+    <label><input type="checkbox" id="bindIp"> Bind to IP</label>
+    <span class="clock" id="clock" title="Simulated server clock">10:00</span>
+    <button id="adv" title="Move the server clock forward with no requests">+16 min</button>
+    <button id="reset">Reset</button>
+  </div>
+</header>
+
+<style>
+.wrap{display:grid;grid-template-columns:310px minmax(0,1fr);gap:20px;padding:20px max(3vw,16px)}
+.rail{display:flex;flex-direction:column;gap:14px}
+.scn{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.scn li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--line)}
+.scn li:last-child{border-bottom:0}.scn li.on{background:var(--zone)}
+.scn b{display:block;font-size:14px}.scn span{font-size:12.5px;color:var(--mute)}
+.scn button{flex:none;min-height:34px}
+.narr{background:var(--zone);border:1px solid var(--line);border-radius:10px;padding:14px}
+.narr .step{font-size:12px;font-weight:600;color:var(--cob2);margin-bottom:4px}
+.narr p{margin:6px 0 0;font-size:15px}
+.narr .row{display:flex;gap:8px;margin-top:10px}
+.devs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:960px){.wrap{grid-template-columns:1fr}}
+@media(max-width:640px){.devs{grid-template-columns:1fr}}
+</style>
+<div class="wrap">
+  <aside class="rail">
+    <div>
+      <h2>Guided scenarios</h2>
+      <p class="mute" style="margin:4px 0 10px;font-size:13.5px">Press Play to watch one run step by step, or use the device screens yourself. The demo password is filled in for you.</p>
+      <ul class="scn" id="scn"></ul>
+    </div>
+    <div class="narr" id="narr" aria-live="polite"></div>
+  </aside>
+
+<style>
+.dev{border:1px solid var(--line);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;transition:box-shadow .25s,border-color .25s}
+.dev.hl{border-color:var(--cob2);box-shadow:0 0 0 3px color-mix(in srgb,var(--cob2) 30%,transparent)}
+.dev>header{padding:10px 14px 6px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.dev>header span{font-size:12.5px;color:var(--mute)}
+.meta{padding:0 14px 8px;font-size:12.5px;color:var(--mute)}
+.bar{margin:0 10px;background:var(--zone);border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bar .ck{color:var(--mute)}
+.screen{padding:12px 14px;min-height:206px;flex:1}
+.screen label{display:block;font-size:12.5px;font-weight:600;margin:6px 0 3px}
+.screen select,.screen input[type=password]{width:100%;min-height:38px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:16px}
+.screen .go{margin-top:10px;width:100%}
+.flash{border:1px solid currentColor;border-radius:7px;padding:7px 10px;font-size:13.5px;margin-bottom:8px}
+.flash.bad{color:var(--bad)}.flash.ok{color:var(--ok)}.flash.warn{color:var(--warn)}
+.card{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0}
+.card small{color:var(--cob2);font-weight:600;letter-spacing:.02em}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.q{font-size:14px;margin:6px 0}.q label{display:flex;gap:8px;font-weight:400;font-size:14px;margin:4px 0}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.tiles div{background:var(--zone);border-radius:7px;padding:6px 8px;font-size:11.5px;color:var(--mute)}
+.tiles b{display:block;font:600 20px "Space Grotesk",sans-serif;color:var(--ink)}
+.slist{list-style:none;margin:0;padding:0}.slist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:13.5px}
+.err{text-align:center;padding:18px 6px}.err b{font:600 30px "Space Grotesk",sans-serif;color:var(--bad);display:block}
+.dev>footer{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+.dev>footer button{font-size:13px;min-height:34px}
+</style>
+  <section class="devs" id="devs" aria-label="Simulated devices"></section>
+</div>
+
+<style>
+.srv{padding:0 max(3vw,16px) 32px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.pan{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.pan h2{margin-bottom:2px}.pan>p{margin:0 0 10px;font-size:13px;color:var(--mute)}
+.pan+.pan{margin-top:0}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--mute);font-weight:600;padding:5px 6px;border-bottom:1px solid var(--line)}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.trace{list-style:none;margin:0;padding:10px 12px;background:var(--zone);border-radius:8px;font-family:var(--mono);font-size:12.5px;min-height:120px}
+.trace li{padding:2px 0}.trace .h{font-weight:700;color:var(--cob2)}.trace .ok{color:var(--ok)}.trace .bad{color:var(--bad)}.trace .warn{color:var(--warn)}
+.tag{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.tag::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.tag.ok::before{background:var(--ok)}.tag.bad::before{background:var(--bad)}.tag.warn::before{background:var(--warn)}.tag.info::before{background:var(--cob2)}
+.evs{max-height:330px;overflow:auto}
+.pill{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid currentColor}
+.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}
+.empty{color:var(--mute);font-size:13.5px;padding:8px 6px}
+.stackcol{display:flex;flex-direction:column;gap:20px}
+@media(max-width:960px){.srv{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:12.5px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="srv" aria-label="Server state">
+  <div class="stackcol">
+    <div class="pan">
+      <h2>What the server just decided</h2>
+      <p>The code path for the last request, named after the functions in <span class="mono">policy.py</span> and <span class="mono">middleware.py</span>.</p>
+      <ol class="trace" id="trace"></ol>
+    </div>
+    <div class="pan">
+      <h2>ActiveSession table</h2>
+      <p>At most one row per user. That one rule is what blocks concurrent logins.</p>
+      <div id="act"></div>
+    </div>
+    <div class="pan">
+      <h2>Django session table</h2>
+      <p>Server-side sessions. Deleting a row here signs that browser out instantly.</p>
+      <div id="store"></div>
+    </div>
+  </div>
+  <div class="pan">
+    <h2>SecurityEvent audit log</h2>
+    <p>Everything the security layer decides, newest first. This is what the staff dashboard charts.</p>
+    <div class="evs" id="evs"></div>
+  </div>
+</section>
+
+<script>
+{
+const PW = 'ExamDemo#2026';
+const USERS = { student08: false, student09: false, invigilator: true }; // value = is staff
+const IDLE = 15 * 60e3, AGE = 2 * 3600e3;
+const KIND = {
+  LOGIN_OK: ['Successful login', 'ok'], LOGIN_FAILED: ['Wrong password', 'info'], LOGOUT: ['Logout', 'info'],
+  CONCURRENT_BLOCKED: ['Concurrent login blocked', 'warn'], OLD_SESSION_TERMINATED: ['Older session terminated', 'warn'],
+  STALE_SESSION_REPLACED: ['Idle session replaced', 'info'], FINGERPRINT_MISMATCH: ['Possible session hijack', 'bad'],
+  SESSION_REVOKED: ['Session no longer valid', 'bad'], ADMIN_TERMINATED: ['Terminated by staff', 'warn'], FOCUS_LOST: ['Left exam tab', 'warn']
+};
+const PATH = { login: '/login/', home: '/', exam: '/exam/1/', forbidden: '/exam/1/', dashboard: '/dashboard/' };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const short = k => k ? k.slice(0, 8) + '…' : '';
+const hex = n => (n >>> 0).toString(16).padStart(8, '0');
+function hash(s) { let a = 0x811c9dc5, b = 0x1b873593; for (const ch of s) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822507); } return hex(a) + hex(b); }
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+const hhmm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+
+let st, playing = null;
+function fresh() {
+  const start = new Date(); start.setHours(10, 0, 0, 0);
+  st = { now: start.getTime(), cfg: { policy: 'block_new', bindIp: false }, store: {}, active: {}, events: [], attempts: {},
+    trace: [['h', 'Nothing has happened yet. Sign in on a device, or press Play on a scenario.']],
+    devs: [
+      { id: 'laptop', name: "Student's laptop", who: 'the real student', ua: 'Chrome 131 · Windows 11', ip: '10.0.1.23', form: { user: 'student08', pw: PW } },
+      { id: 'second', name: 'Second device', who: 'a friend, or a borrowed laptop', ua: 'Firefox 133 · macOS', ip: '10.0.7.88', form: { user: 'student08', pw: PW } },
+      { id: 'attacker', name: "Attacker's browser", who: 'no password, only stolen cookies', ua: 'Edge 131 · Linux', ip: '203.0.113.9', form: { user: 'student08', pw: '' } },
+      { id: 'staff', name: 'Invigilator', who: 'staff account', ua: 'Safari 18 · macOS', ip: '10.0.0.5', form: { user: 'invigilator', pw: PW } }
+    ].map(d => ({ ...d, cookie: null, page: 'login', flash: null }))
+  };
+}
+const dv = id => st.devs.find(d => d.id === id);
+const T = (txt, cls = '') => st.trace.push([cls, txt]);
+const begin = (d, req) => { st.now += 30e3; st.trace = [['h', d.name + ': ' + req]]; };
+const fp = d => hash(st.cfg.bindIp ? d.ua + '|' + d.ip : d.ua);
+const devOfKey = k => st.devs.filter(d => d.cookie === k).map(d => d.name)[0] || 'another browser';
+function log(kind, user, d, detail = '') { st.events.unshift({ t: st.now, kind, user: user || '', ip: d ? d.ip : '', detail }); }
+const sessOf = d => { const s = d.cookie && st.store[d.cookie]; return s && s.expire > st.now ? s : null; };
+const alive = a => a.lastSeen >= st.now - IDLE && st.store[a.key] && st.store[a.key].expire > st.now;
+
+// SessionIntegrityMiddleware: runs before every view
+function mw(d) {
+  const s = sessOf(d);
+  if (!d.cookie) T('No session cookie, so this is an anonymous visitor');
+  else if (!s) T('Cookie sessionid=' + short(d.cookie) + ' is not in the session table, so this is an anonymous visitor', 'warn');
+  if (!s || !s.user) return { user: null };
+  T('SessionIntegrityMiddleware.check(' + s.user + ')');
+  const a = st.active[s.user];
+  if (!a || a.key !== d.cookie) {
+    T("✗ This session is not " + s.user + "'s registered ActiveSession → logout", 'bad');
+    log('SESSION_REVOKED', s.user, d, 'Session is not the registered active session');
+    delete st.store[d.cookie]; d.cookie = null; d.page = 'login'; d.flash = ['bad', 'Your session has ended. Please sign in again.'];
+    return { stop: true };
+  }
+  const f = fp(d);
+  T('Fingerprint stored at login ' + s.fp.slice(0, 8) + ' · this request ' + f.slice(0, 8) + (st.cfg.bindIp ? ' (User-Agent + IP)' : ' (User-Agent)'));
+  if (s.fp !== f) {
+    T('✗ Fingerprint mismatch → destroy the session for every browser using it', 'bad');
+    log('FINGERPRINT_MISMATCH', s.user, d, 'Browser fingerprint changed mid-session');
+    delete st.store[a.key]; delete st.active[s.user]; d.cookie = null; d.page = 'login';
+    d.flash = ['bad', 'Your session was closed because it was used from a different browser.'];
+    return { stop: true };
+  }
+  a.lastSeen = st.now; T('✓ Session valid, heartbeat updated', 'ok');
+  return { user: s.user };
+}
+
+const A = {
+  reload(d) { A.go(d, d.page === 'forbidden' ? 'exam' : d.page); },
+  go(d, page) {
+    begin(d, 'GET ' + PATH[page]);
+    const r = mw(d); if (r.stop) return;
+    if (page === 'exam') return A.exam(d, r);
+    if (!r.user) { if (page !== 'login') { T('login_required → redirect to /login/', 'warn'); d.flash = d.flash || ['warn', 'Please sign in.']; } d.page = 'login'; return; }
+    if (page === 'login') { T('Already signed in → redirect'); page = USERS[r.user] ? 'dashboard' : 'home'; }
+    if (page === 'dashboard' && !USERS[r.user]) { T('staff_member_required → not staff', 'bad'); page = 'home'; }
+    d.page = page; d.flash = null;
+  },
+  signIn(d) {
+    begin(d, 'POST /login/');
+    const r = mw(d); if (r.stop) return;
+    if (r.user) { T('Already signed in → redirect'); d.page = USERS[r.user] ? 'dashboard' : 'home'; return; }
+    const u = d.form.user;
+    T('authenticate(' + u + ')');
+    if (!(u in USERS) || d.form.pw !== PW) { T('✗ Wrong username or password', 'bad'); log('LOGIN_FAILED', u, d, 'username=' + u); d.flash = ['bad', 'Wrong username or password.']; return; }
+    T('policy.check_concurrent_login(' + u + ')');
+    const a = st.active[u];
+    if (!a) T('No ActiveSession row for ' + u + ' → ALLOW', 'ok');
+    else if (!alive(a)) {
+      T('Existing session idle ' + Math.round((st.now - a.lastSeen) / 60e3) + ' min (limit 15) → release it → ALLOW', 'warn');
+      delete st.store[a.key]; delete st.active[u]; log('STALE_SESSION_REPLACED', u, d, 'Previous session was idle or expired');
+    } else if (st.cfg.policy === 'terminate_old') {
+      T('Live session on ' + devOfKey(a.key) + ', policy terminate_old → destroy it → ALLOW', 'warn');
+      delete st.store[a.key]; delete st.active[u]; log('OLD_SESSION_TERMINATED', u, d, 'Previous session from ' + a.ip + ' ended');
+    } else {
+      T('✗ Live session on ' + devOfKey(a.key) + ' (' + a.ip + '), policy block_new → BLOCK. No session is created.', 'bad');
+      log('CONCURRENT_BLOCKED', u, d, 'Already signed in from ' + a.ip);
+      d.flash = ['bad', 'This account is already signed in on another device. Sign out there first, or ask the invigilator to end that session.'];
+      return;
+    }
+    if (d.cookie) { T('login(): throw away the old session id ' + short(d.cookie) + ' and issue a new one', 'ok'); delete st.store[d.cookie]; }
+    else T('login(): issue a new session id');
+    const k = newKey(), f = fp(d);
+    st.store[k] = { user: u, fp: f, expire: st.now + AGE }; d.cookie = k;
+    st.active[u] = { key: k, ip: d.ip, dev: d.name, created: st.now, lastSeen: st.now };
+    T('register_session(): ActiveSession row saved with fingerprint ' + f.slice(0, 8), 'ok');
+    log('LOGIN_OK', u, d); d.flash = null; d.page = USERS[u] ? 'dashboard' : 'home';
+  },
+  signOut(d) {
+    begin(d, 'POST /logout/');
+    const r = mw(d); if (r.stop) return;
+    if (r.user) { log('LOGOUT', r.user, d); delete st.active[r.user]; delete st.store[d.cookie]; T('release_session(): ActiveSession row deleted, so the slot is free', 'ok'); }
+    d.cookie = null; d.page = 'login'; d.flash = ['ok', 'You have been signed out.'];
+  },
+  exam(d, r) {
+    if (!r) { begin(d, 'GET /exam/1/'); r = mw(d); if (r.stop) return; }
+    if (!r.user) { T('login_required → redirect to /login/', 'warn'); d.page = 'login'; d.flash = d.flash || ['warn', 'Please sign in.']; return; }
+    let at = st.attempts[r.user];
+    if (!at) { at = st.attempts[r.user] = { key: d.cookie, focus: 0, done: false }; T('New ExamAttempt, bound to session ' + short(d.cookie), 'ok'); }
+    if (at.done) { d.page = 'home'; d.flash = ['ok', 'You have already submitted this exam.']; return; }
+    if (at.key !== d.cookie) {
+      T('✗ Attempt belongs to session ' + short(at.key) + ', this is ' + short(d.cookie) + ' → 403', 'bad');
+      log('SESSION_REVOKED', r.user, d, 'Exam attempt opened from a different session');
+      d.page = 'forbidden'; return;
+    }
+    T('✓ Attempt belongs to this session', 'ok'); d.page = 'exam'; d.flash = null;
+  },
+  tabAway(d) {
+    begin(d, 'POST /attempt/1/focus-lost/  (visibilitychange → hidden)');
+    const r = mw(d); if (r.stop) return;
+    const at = r.user && st.attempts[r.user];
+    if (!at || at.key !== d.cookie || at.done) { T('✗ Not this session\'s attempt → 403', 'bad'); return; }
+    at.focus++; log('FOCUS_LOST', r.user, d, 'CS201'); T('FOCUS_LOST logged, ' + at.focus + ' so far on this attempt', 'warn');
+  },
+  submit(d) {
+    begin(d, 'POST /exam/1/');
+    const r = mw(d); if (r.stop) return;
+    const at = r.user && st.attempts[r.user];
+    if (!at || at.key !== d.cookie) { T('✗ Not this session\'s attempt → 403', 'bad'); d.page = 'forbidden'; return; }
+    at.done = true; T('Attempt submitted and scored', 'ok'); d.page = 'home'; d.flash = ['ok', 'Submitted. Score: 1/1'];
+  },
+  terminate(d, user) {
+    begin(d, 'POST /sessions/' + user + '/terminate/');
+    const r = mw(d); if (r.stop) return;
+    if (!r.user || !USERS[r.user]) { T('✗ staff_member_required', 'bad'); return; }
+    const a = st.active[user]; if (!a) { T('No active session for ' + user, 'warn'); return; }
+    delete st.store[a.key]; delete st.active[user];
+    T("Deleted " + user + "'s Django session and ActiveSession row", 'ok');
+    log('ADMIN_TERMINATED', user, d, 'Ended by ' + r.user); d.flash = ['ok', 'Session for ' + user + ' terminated.'];
+  },
+  copyCookie(d) {
+    const at = dv('attacker'); st.trace = [['h', 'Off-site: the attacker copies the laptop\'s cookie']];
+    if (!d.cookie) { T('The laptop has no session cookie to steal yet', 'warn'); return; }
+    at.cookie = d.cookie; T("Attacker's browser now sends sessionid=" + short(d.cookie) + ' with a different User-Agent', 'warn');
+  },
+  plant() {
+    const at = dv('attacker'), lp = dv('laptop'); st.trace = [['h', "Attacker's browser: GET /login/, then plants the id"]];
+    const k = newKey(); st.store[k] = { user: null, fp: null, expire: st.now + AGE };
+    at.cookie = k; lp.cookie = k;
+    T('The site gives the attacker an anonymous session id ' + short(k));
+    T("The attacker plants it in the student's browser (for example through a crafted link)", 'warn');
+    lp.page = 'login'; lp.flash = null;
+  },
+  newIp(d) { const old = d.ip; d.ip = '172.20.' + (10 + Math.floor(Math.random() * 80)) + '.' + (10 + Math.floor(Math.random() * 200)); st.trace = [['h', d.name + ' changes network'], ['', 'IP address ' + old + ' → ' + d.ip + '. No request yet.']]; },
+  advance() { st.now += 16 * 60e3; st.trace = [['h', 'Server clock +16 minutes'], ['', 'No requests arrive, so no heartbeats are written. Sessions idle for over 15 minutes stop counting as live.']]; }
+};
+
+// ---------- rendering ----------
+function screen(d) {
+  const s = sessOf(d), user = s && s.user, fl = d.flash ? `<div class="flash ${d.flash[0]}">${esc(d.flash[1])}</div>` : '';
+  if (d.page === 'login') return fl + `<h3>Sign in</h3>
+    <label for="u-${d.id}">Username</label><select id="u-${d.id}" data-f="user">${Object.keys(USERS).map(u => `<option ${u === d.form.user ? 'selected' : ''}>${u}</option>`).join('')}</select>
+    <label for="p-${d.id}">Password${d.id === 'attacker' ? ' <span class="mute">(the attacker does not know it)</span>' : ''}</label><input id="p-${d.id}" type="password" data-f="pw" value="${esc(d.form.pw)}">
+    <button class="pri go" data-a="signIn">Sign in</button>`;
+  if (d.page === 'forbidden') return `<div class="err"><b>403</b>This exam was started in another session, so it can't be opened here.</div><div class="btns"><button data-a="go" data-p="home">Back to my exams</button></div>`;
+  if (d.page === 'dashboard') {
+    const n = k => st.events.filter(e => e.kind === k).length, rows = Object.entries(st.active);
+    return fl + `<div class="tiles"><div><b>${rows.filter(([, a]) => alive(a)).length}</b>active</div><div><b>${n('CONCURRENT_BLOCKED')}</b>blocked</div><div><b>${n('FINGERPRINT_MISMATCH')}</b>hijacks</div><div><b>${n('FOCUS_LOST')}</b>tab switches</div></div>
+      <ul class="slist">${rows.map(([u, a]) => `<li><span><b>${esc(u)}</b> <span class="mono mute">${esc(a.ip)}</span></span>${u === user ? '<span class="mute" style="font-size:12px">you</span>' : `<button class="danger" data-a="terminate" data-u="${esc(u)}">End session</button>`}</li>`).join('') || '<li class="mute">No one is signed in.</li>'}</ul>
+      <div class="btns"><button data-a="signOut">Sign out</button></div>`;
+  }
+  const at = user && st.attempts[user];
+  if (d.page === 'exam') return `<div class="card"><small>CS201 · 20 MIN</small><div class="q">Rotating the session id at login defends against…
+      <label><input type="radio" name="q-${d.id}"> SQL injection</label><label><input type="radio" name="q-${d.id}" checked> Session fixation</label></div></div>
+      <p class="mute" style="margin:4px 0;font-size:13px">Leaving this tab is recorded. Switches so far: <b>${at ? at.focus : 0}</b></p>
+      <div class="btns"><button data-a="tabAway">Switch to another tab</button><button class="pri" data-a="submit">Submit</button></div>`;
+  return fl + `<p style="margin:0" class="mute">Signed in as <b style="color:var(--ink)">${esc(user || '')}</b></p>
+    <div class="card"><small>CS201</small><div><b>Web Security Fundamentals, Quiz 3</b></div>
+    <div class="btns">${at && at.done ? '<span class="pill ok">Submitted</span>' : `<button class="pri" data-a="exam">${at ? 'Resume exam' : 'Start exam'}</button>`}</div></div>
+    <div class="btns"><button data-a="signOut">Sign out</button></div>`;
+}
+function render() {
+  document.getElementById('clock').textContent = hhmm(st.now);
+  document.getElementById('policy').value = st.cfg.policy;
+  document.getElementById('bindIp').checked = st.cfg.bindIp;
+  document.getElementById('devs').innerHTML = st.devs.map(d => `<article class="dev" id="dev-${d.id}" data-dev="${d.id}">
+    <header><h3>${d.name}</h3><span>${d.who}</span></header>
+    <div class="meta">${d.ua} · <span class="mono">${d.ip}</span></div>
+    <div class="bar mono"><span>exam.uni.ac${PATH[d.page]}</span><span class="ck">${d.cookie ? 'sessionid=' + short(d.cookie) : 'no cookie'}</span></div>
+    <div class="screen">${screen(d)}</div>
+    <footer><button data-a="reload">Reload page</button>${d.id === 'laptop' ? '<button data-a="copyCookie">Let the attacker steal this cookie</button><button data-a="newIp">Change network</button>' : ''}${d.id === 'attacker' ? '<button data-a="plant">Plant a session id on the laptop</button>' : ''}</footer>
+  </article>`).join('');
+  document.getElementById('trace').innerHTML = st.trace.map(([c, t]) => `<li class="${c}">${esc(t)}</li>`).join('');
+  const act = Object.entries(st.active);
+  document.getElementById('act').innerHTML = act.length ? `<table><thead><tr><th>User</th><th>Device</th><th>Session id</th><th>Last seen</th><th>State</th></tr></thead><tbody>${act.map(([u, a]) => `<tr><td><b>${u}</b></td><td>${esc(a.dev)}</td><td class="mono">${short(a.key)}</td><td>${Math.round((st.now - a.lastSeen) / 60e3)} min ago</td><td>${alive(a) ? '<span class="pill ok">live</span>' : '<span class="pill warn">idle</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No rows. Nobody holds a session.</div>';
+  const ss = Object.entries(st.store).filter(([, s]) => s.expire > st.now);
+  document.getElementById('store').innerHTML = ss.length ? `<table><thead><tr><th>Session id</th><th>Signed-in user</th><th>Used by</th></tr></thead><tbody>${ss.map(([k, s]) => `<tr><td class="mono">${short(k)}</td><td>${s.user ? '<b>' + s.user + '</b>' : '<span class="mute">anonymous</span>'}</td><td>${st.devs.filter(d => d.cookie === k).map(d => d.name).join(', ') || '<span class="mute">nobody</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Empty.</div>';
+  document.getElementById('evs').innerHTML = st.events.length ? `<table><thead><tr><th>Time</th><th>Event</th><th>User</th><th>IP</th><th>Detail</th></tr></thead><tbody>${st.events.map(e => `<tr><td class="mono">${hhmm(e.t)}</td><td><span class="tag ${KIND[e.kind][1]}">${KIND[e.kind][0]}</span></td><td>${esc(e.user)}</td><td class="mono">${esc(e.ip)}</td><td class="mute">${esc(e.detail)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No events yet.</div>';
+  renderScn();
+}
+
+// ---------- scenarios ----------
+const S = (dev, say, run) => ({ dev, say, run });
+const SCN = [
+  { t: 'Normal sign-in', s: 'One student, one session', cfg: {}, steps: [
+    S('laptop', 'The student signs in. Django issues a fresh session id, and an ActiveSession row records it with this browser\'s fingerprint.', () => A.signIn(dv('laptop'))),
+    S('laptop', 'The student opens the exam. The new attempt is tied to this exact session id.', () => A.exam(dv('laptop'))),
+    S('laptop', 'Every request passes the integrity check and refreshes the heartbeat.', () => A.reload(dv('laptop')))] },
+  { t: 'Second device blocked', s: 'Sharing a password fails', cfg: { policy: 'block_new' }, steps: [
+    S('laptop', 'The student signs in on their own laptop.', () => A.signIn(dv('laptop'))),
+    S('second', 'A friend types the same username and the correct password on another laptop. A live session already exists, so the login is refused before any session is created.', () => A.signIn(dv('second'))),
+    S('laptop', 'The student\'s own session is untouched.', () => A.reload(dv('laptop')))] },
+  { t: 'Older session ended', s: 'The terminate_old policy', cfg: { policy: 'terminate_old' }, steps: [
+    S('laptop', 'The student signs in on the laptop.', () => A.signIn(dv('laptop'))),
+    S('second', 'With terminate_old the new login wins, and the laptop\'s session is destroyed on the server.', () => A.signIn(dv('second'))),
+    S('laptop', 'The laptop\'s next click finds its session gone and lands on the sign-in page.', () => A.reload(dv('laptop')))] },
+  { t: 'Stolen cookie', s: 'Session hijacking', cfg: {}, steps: [
+    S('laptop', 'The student signs in.', () => A.signIn(dv('laptop'))),
+    S('attacker', 'The attacker copies the laptop\'s session cookie, for example from a shared computer.', () => A.copyCookie(dv('laptop'))),
+    S('attacker', 'The attacker replays the cookie from a different browser. The fingerprint does not match, so the middleware destroys the session.', () => A.reload(dv('attacker'))),
+    S('laptop', 'The student is signed out too, because that session no longer exists anywhere.', () => A.reload(dv('laptop'))),
+    S('laptop', 'The student signs in again and gets a brand-new session the attacker has never seen.', () => A.signIn(dv('laptop')))] },
+  { t: 'Session fixation', s: 'A planted session id', cfg: {}, steps: [
+    S('attacker', 'The attacker gets an anonymous session id from the site and plants it in the student\'s browser.', () => A.plant()),
+    S('laptop', 'The student signs in. login() throws the planted id away and issues a new one.', () => A.signIn(dv('laptop'))),
+    S('attacker', 'The planted id no longer exists, so the attacker is just an anonymous visitor.', () => A.reload(dv('attacker')))] },
+  { t: 'Crashed laptop', s: 'The 15-minute idle release', cfg: { policy: 'block_new' }, steps: [
+    S('laptop', 'The student signs in and starts the exam.', () => { A.signIn(dv('laptop')); A.exam(dv('laptop')); }),
+    S(null, 'The laptop crashes. No requests arrive for 16 minutes, so its heartbeat stops.', () => A.advance()),
+    S('second', 'The student signs in on a borrowed laptop. The old session counts as idle, so it is released instead of blocking them.', () => A.signIn(dv('second'))),
+    S('second', 'But the exam attempt is still tied to the dead session, so it opens as 403. An invigilator would have to reopen it. This gap is worth discussing in a report.', () => A.exam(dv('second')))] },
+  { t: 'Invigilator ends a session', s: 'Staff termination', cfg: {}, steps: [
+    S('laptop', 'The student signs in.', () => A.signIn(dv('laptop'))),
+    S('staff', 'The invigilator signs in and sees every live session on the dashboard.', () => A.signIn(dv('staff'))),
+    S('staff', 'The invigilator clicks End session for student08.', () => A.terminate(dv('staff'), 'student08')),
+    S('laptop', 'The student\'s next click lands on the sign-in page.', () => A.reload(dv('laptop')))] },
+  { t: 'Exam locked to one session', s: 'Plus tab-switch logging', cfg: { policy: 'terminate_old' }, steps: [
+    S('laptop', 'The student signs in and starts the exam.', () => { A.signIn(dv('laptop')); A.exam(dv('laptop')); }),
+    S('laptop', 'The student switches to another tab twice. Each switch is logged for the invigilator.', () => { A.tabAway(dv('laptop')); A.tabAway(dv('laptop')); }),
+    S('second', 'A helper signs in on a second device. Under terminate_old, the laptop\'s session is ended.', () => A.signIn(dv('second'))),
+    S('second', 'The helper opens the exam, but the attempt belongs to the laptop\'s session, so the server answers 403.', () => A.exam(dv('second')))] },
+  { t: 'IP binding false alarm', s: 'Why it is off by default', cfg: { bindIp: true }, steps: [
+    S('laptop', 'IP binding is on, so the fingerprint now includes the IP address. The student signs in.', () => A.signIn(dv('laptop'))),
+    S('laptop', 'The laptop drops from campus Wi-Fi to a phone hotspot, so its IP address changes.', () => A.newIp(dv('laptop'))),
+    S('laptop', 'The fingerprint no longer matches and the real student is signed out mid-exam: a false positive.', () => A.reload(dv('laptop')))] }
+];
+let narr = { title: 'How to use this lab', text: 'Each device keeps its own cookie, like a separate browser. The server panels below update after every action.', step: '' };
+function renderScn() {
+  document.getElementById('scn').innerHTML = SCN.map((c, i) => `<li class="${playing && playing.i === i ? 'on' : ''}"><div><b>${i + 1}. ${c.t}</b><span>${c.s}</span></div><button data-play="${i}" aria-label="Play ${c.t}">${playing && playing.i === i ? 'Stop' : 'Play'}</button></li>`).join('');
+  document.getElementById('narr').innerHTML = `<div class="step">${esc(narr.step)}</div><h3>${esc(narr.title)}</h3><p>${esc(narr.text)}</p>`;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function play(i) {
+  const token = {}; playing = { i, token };
+  const c = SCN[i]; fresh(); Object.assign(st.cfg, c.cfg);
+  narr = { title: c.t, text: 'Starting from a clean server…', step: 'Scenario ' + (i + 1) }; render();
+  for (let k = 0; k < c.steps.length; k++) {
+    await sleep(k ? 2600 : 900); if (playing !== null && playing.token !== token || playing === null) return;
+    const s = c.steps[k]; s.run();
+    narr = { title: c.t, text: s.say, step: 'Step ' + (k + 1) + ' of ' + c.steps.length }; render();
+    if (s.dev) { const el = document.getElementById('dev-' + s.dev); el.classList.add('hl'); if (innerWidth < 960) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  }
+  await sleep(1200); if (!playing || playing.token !== token) return;
+  playing = null; narr.step = 'Done'; narr.text += ' Now try it yourself on the devices.'; renderScn();
+}
+
+// ---------- events ----------
+document.getElementById('devs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  playing = null;
+  const d = dv(b.closest('.dev').dataset.dev), a = b.dataset.a;
+  if (a === 'go') A.go(d, b.dataset.p); else if (a === 'terminate') A.terminate(d, b.dataset.u); else if (a === 'plant') A.plant(); else A[a](d);
+  render(); document.getElementById('dev-' + d.id).classList.add('hl');
+});
+document.getElementById('devs').addEventListener('input', e => { const f = e.target.dataset.f; if (f) dv(e.target.closest('.dev').dataset.dev).form[f] = e.target.value; });
+document.getElementById('scn').addEventListener('click', e => { const b = e.target.closest('[data-play]'); if (!b) return; const i = +b.dataset.play; if (playing && playing.i === i) { playing = null; narr.step = 'Stopped'; renderScn(); } else play(i); });
+document.getElementById('policy').addEventListener('change', e => { st.cfg.policy = e.target.value; st.trace = [['h', 'Policy changed'], ['', 'CONCURRENT_LOGIN_POLICY = ' + e.target.value + '. It applies to the next login.']]; render(); });
+document.getElementById('bindIp').addEventListener('change', e => { st.cfg.bindIp = e.target.checked; st.trace = [['h', 'IP binding ' + (e.target.checked ? 'on' : 'off')], ['', 'Existing sessions were fingerprinted under the old rule, so they will fail their next check. Sign in again after changing this.']]; render(); });
+document.getElementById('adv').addEventListener('click', () => { A.advance(); render(); });
+document.getElementById('reset').addEventListener('click', () => { playing = null; fresh(); narr = { title: 'Server reset', text: 'All sessions, attempts and events are cleared.', step: '' }; render(); });
+fresh(); render();
+}
+</script>
+</body>
+</html>
